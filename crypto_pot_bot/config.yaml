@@ -1,0 +1,28 @@
+name: Crypto Pot Bot
+description: Simulation-first crypto pot bot dashboard (paper trading, no live trading)
+version: 1.0.0
+slug: crypto_pot_bot
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8000
+panel_title: Crypto Pot
+panel_icon: mdi:bitcoin
+ports: {}
+options:
+  bind_address: "0.0.0.0"
+  allowed_origin: "http://homeassistant.local:8123"
+  ha_token: ""
+  webhook_url: ""
+schema:
+  bind_address: str
+  allowed_origin: str
+  ha_token: password
+  webhook_url: password
+environment:
+  POT_BOT_INGRESS: "1"
+  POT_BOT_DB: "/data/pot.db"
+map: []

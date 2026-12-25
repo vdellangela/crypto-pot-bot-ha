@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en-AU"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crypto Pot Bot — Simulation Dashboard</title>
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header>
+  <div>
+    <h1>🪴 Crypto Pot Bot</h1>
+    <p class="sub">Simulation-first crypto bot · auto-picks coins by technicals + news + 7-day estimate, allocates net of configurable buy/sell fees + slippage · no exchange API needed</p>
+  </div>
+  <div class="controls">
+    <label class="switch-wrap">
+      <span id="simLabel">Simulation</span>
+      <button id="simToggle" class="switch on" role="switch" aria-checked="true"><span class="knob"></span></button>
+      <strong id="simState">ON</strong>
+    </label>
+    <span class="badge locked" title="Simulation only — no exchange API keys connected.">🔒 Simulation-only mode (no real orders)</span>
+  </div>
+</header>
+
+<section class="statusbar panel">
+  <span>🤖 Bot: <strong id="botStatus">starting…</strong></span>
+  <span>Next check: <strong id="countdown">–</strong></span>
+  <span>Polls: <strong id="pollCount">0</strong></span>
+  <span>Data: <strong id="source">–</strong></span>
+  <span>Updated: <strong id="lastUpdated">–</strong></span>
+  <span id="modeReason" class="muted"></span>
+  <span id="errorBox" class="err"></span>
+</section>
+
+<section class="panel" id="alertsPanel">
+  <h2>🚨 Alerts &amp; data skips</h2>
+  <div id="alertsList" class="muted">No alerts yet. Stops, kill-switch trips, failed scans and >15 min without a successful poll appear here (and optionally at $POT_BOT_WEBHOOK_URL).</div>
+  <div id="killSwitchNote" class="muted" style="margin-top:6px"></div>
+</section>
+
+<section class="kpis">
+  <div class="kpi panel">
+    <h3>Live simulation pot</h3>
+    <div class="big" id="kLive">–</div>
+    <div id="kLivePnl" class="muted"></div>
+    <div id="kLiveDetail" class="hint"></div>
+  </div>
+  <div class="kpi panel">
+    <h3>Net gain &amp; fees</h3>
+    <div class="big" id="kNetAfterFees">–</div>
+    <div id="kGainSplit" class="muted"></div>
+    <div id="kFeesPaid" class="hint"></div>
+  </div>
+  <div class="kpi panel">
+    <h3>Strategy backtest (replay)</h3>
+    <div class="big" id="kValue">–</div>
+    <div id="kPnl" class="muted"></div>
+    <div id="kReplayMeta" class="hint"></div>
+  </div>
+  <div class="kpi panel">
+    <h3>If you had just held</h3>
+    <div class="big" id="kBtc">–</div>
+    <div id="kBtcDiff" class="muted"></div>
+    <div id="kPutIn" class="hint"></div>
+  </div>
+</section>
+
+<nav class="tabbar" id="tabbar">
+  <button class="tab active" data-tab="portfolio">📊 Portfolio &amp; Gain</button>
+  <button class="tab" data-tab="picks">🤖 Picks &amp; Signals</button>
+  <button class="tab" data-tab="pot">➕ Pot &amp; What-If</button>
+  <button class="tab" data-tab="trades">🧾 Trades &amp; Prices</button>
+  <button class="tab" data-tab="settings">⚙️ Settings</button>
+</nav>
+
+<main>
+  <section class="panel grow" data-panel="portfolio">
+    <div class="row-head">
+      <div>
+        <h2>📈 Gain &amp; equity curve</h2>
+        <p class="muted" id="mainChartDesc">Compare your live simulated portfolio or historical day-by-day strategy replay against cash put in and buy-and-hold benchmarks.</p>
+      </div>
+      <div class="seg" id="chartModeSeg">
+        <button class="seg-btn active" data-cmode="live">Live simulation</button>
+        <button class="seg-btn" data-cmode="replay">Historical replay</button>
+      </div>
+    </div>
+    <div class="legend" id="mainLegend"></div>
+    <div class="chartwrap"><canvas id="mainChart"></canvas><div id="hoverBox" class="hoverbox hidden"></div></div>
+    <div id="emptyHint" class="muted">No data yet — add a contribution in “Pot &amp; What-If”, or load the $1,000 90-day demo.</div>
+  </section>
+</main>
+
+<section class="panel" data-panel="portfolio">
+  <div class="row-head">
+    <div>
+      <h2>🧬 Portfolio allocation &amp; open positions</h2>
+      <p class="muted">Live paper holdings with 24h move, average entry, unrealized gain net of exit fee, and active ATR trailing/hard stop-loss triggers.</p>
+    </div>
+    <button id="scanNowBtn" class="primary">↻ Scan &amp; rebalance now</button>
+  </div>
+  <div class="alloc-grid">
+    <div class="donut-box">
+      <canvas id="donutChart"></canvas>
+    </div>
+    <div class="alloc-main">
+      <div id="splitBar" class="splitbar"></div>
+      <div id="splitLegend" class="muted" style="margin:6px 0 10px"></div>
+      <div id="riskNote" style="margin-bottom:8px"></div>
+      <div id="cooldownNote" class="muted" style="margin-bottom:8px"></div>
+      <div id="holdingsTable" class="tablewrap"></div>
+    </div>
+  </div>
+  <h3 style="margin-top:18px">Per-coin value over time</h3>
+  <p class="muted" id="breakdownDesc">Each coloured line tracks the USD value of a coin in your pot over time (white = total pot, grey = cash).</p>
+  <div class="chartwrap"><canvas id="portfolioChart"></canvas><div id="hoverBox2" class="hoverbox hidden"></div></div>
+  <div id="portfolioLegend" class="legend"></div>
+</section>
+
+<section class="panel" data-panel="portfolio">
+  <div class="row-head">
+    <div>
+      <h2>🔄 Recent movements</h2>
+      <p class="muted">Latest simulated buys, sells, fees, and realized profit/loss.</p>
+    </div>
+    <button id="viewAllTradesBtn">View full ledger →</button>
+  </div>
+  <div id="recentMovementsWrap" class="tablewrap"></div>
+</section>
+
+<aside class="panel" data-panel="pot" hidden>
+  <div class="two-col">
+    <div>
+      <h2>➕ Add to the pot</h2>
+      <label>Amount (USD)<input id="amt" type="number" min="1" step="1" placeholder="500"></label>
+      <label>Date it went in (DD/MM/YYYY)
+        <input id="date" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY">
+      </label>
+      <div class="btn-row">
+        <button id="addBtn" class="primary">Add contribution</button>
+        <button type="button" id="cTodayBtn">Today</button>
+        <button id="demoBtn">Load demo: $1,000 · 90d ago</button>
+      </div>
+      <p class="hint">Past dates rebuild the day-by-day historical replay from that date; today's cash immediately enters your live paper pot.</p>
+      <h3>Contributions</h3>
+      <div id="contribSummary" class="muted" style="margin-bottom:6px"></div>
+      <table id="contribTable"><thead><tr><th>Date</th><th>Amount</th><th></th></tr></thead><tbody></tbody></table>
+    </div>
+    <div>
+      <h2>🔮 What-if simulator</h2>
+      <p class="muted">“If I had put $X in on a past date, what would it be worth today net of fees?”</p>
+      <label>Amount (USD)<input id="wAmt" type="number" min="1" value="500"></label>
+      <label>On this date (DD/MM/YYYY)
+        <input id="wDate" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY">
+      </label>
+      <div class="btn-row">
+        <button id="whatifBtn" class="primary">Run what-if</button>
+        <button type="button" class="w-preset" data-days="30">30d ago</button>
+        <button type="button" class="w-preset" data-days="90">90d ago</button>
+        <button type="button" class="w-preset" data-days="180">180d ago</button>
+        <button type="button" class="w-preset" data-days="365">1y ago</button>
+      </div>
+      <div id="whatifOut" class="muted" style="margin-top:8px">—</div>
+      <div id="whatifCards" class="stats-strip"></div>
+      <div id="whatifHoldings"></div>
+      <div id="whatifLegend" class="legend"></div>
+      <div class="chartwrap small" style="margin-top:6px"><canvas id="whatifChart"></canvas><div id="whatifHover" class="hoverbox hidden"></div></div>
+    </div>
+  </div>
+</aside>
+
+<section class="panel" data-panel="picks" hidden>
+  <div class="row-head">
+    <div>
+      <h2>🤖 Bot's current picks — where money is invested</h2>
+      <p class="muted" id="picksMeta">Ranked across liquid coins by technicals + news + 7-day estimate, allocated net of buy/sell fees + slippage.</p>
+    </div>
+    <button id="scanNowBtn2" class="primary">↻ Re-scan market now</button>
+  </div>
+  <div id="regimeBanner" class="regime-banner muted"></div>
+  <div id="picksTableWrap" class="tablewrap"></div>
+</section>
+
+<section class="panel" data-panel="picks" hidden>
+  <h2>🎯 Watchlist signals <span class="muted">(hourly closed candles · score −1…+1 · 📰 news · est. 7d move · ★ = active auto-pick)</span></h2>
+  <div id="signalCards" class="cards"></div>
+</section>
+
+<section class="panel" data-panel="trades" hidden>
+  <h2>💹 Watchlist prices, last 30 days (rebased to 100)</h2>
+  <div id="priceLegend" class="legend"></div>
+  <div class="chartwrap small"><canvas id="priceChart"></canvas><div id="priceHover" class="hoverbox hidden"></div></div>
+</section>
+
+<section class="panel" data-panel="trades" hidden>
+  <div class="row-head">
+    <div>
+      <h2>🧾 Paper trades &amp; fee ledger (simulation)</h2>
+      <p class="muted">Simulated orders with explicit buy/sell fees and realized P&amp;L per sell (timestamps in local time, DD/MM/YYYY).</p>
+    </div>
+    <button id="resetPaperBtn">Reset paper account to contributions</button>
+  </div>
+  <div id="tradeStatsStrip" class="stats-strip"></div>
+  <div class="filter-row">
+    <label class="inline-lbl">Side:
+      <select id="tradeSideFilter">
+        <option value="ALL">All sides</option>
+        <option value="BUY">BUY only</option>
+        <option value="SELL">SELL only</option>
+      </select>
+    </label>
+    <label class="inline-lbl">Coin:
+      <select id="tradeCoinFilter">
+        <option value="ALL">All coins</option>
+      </select>
+    </label>
+  </div>
+  <div class="tablewrap"><table id="tradeTable"><thead><tr><th>When</th><th>Coin</th><th>Side</th><th>Gross $</th><th>Fee $</th><th>Qty</th><th>Price</th><th>Realized P&amp;L</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+</section>
+
+<section class="panel" data-panel="settings" hidden>
+  <h2>⚙️ Bot &amp; fee settings</h2>
+  <div class="two-col">
+    <div>
+      <h3>Strategy &amp; universe</h3>
+      <label>Price-check frequency (base)
+        <select id="pollSelect">
+          <option value="30">Every 30s — aggressive</option>
+          <option value="60">Every 1 min</option>
+          <option value="300" selected>Every 5 min — recommended</option>
+          <option value="900">Every 15 min</option>
+          <option value="3600">Every 1 hour — sleepy</option>
+        </select></label>
+      <p class="hint">Adaptive: speeds up to 30s during high volatility or near BUY thresholds; relaxes in calm markets.</p>
+      <label>Where the bot invests new money
+        <select id="allocMode">
+          <option value="auto">Auto-pick best coins from whole market (recommended)</option>
+          <option value="watchlist">Only my watchlist below</option>
+        </select></label>
+      <label>Max coins in auto-picks<input id="maxPicks" type="number" min="1" max="10" step="1"></label>
+      <label>Coins to watch (comma list — always monitored; used in watchlist mode)<input id="watchlist" type="text" placeholder="BTC,ETH,SOL"></label>
+      <label>Max % in one coin (decimal: 0.35 = 35%)<input id="maxPer" type="number" min="0.1" max="1" step="0.05"></label>
+      <label>Keep as cash reserve (0–0.5)<input id="reserve" type="number" min="0" max="0.5" step="0.05"></label>
+      <label>News sentiment (live only; replay never has historical news — turn OFF for like-for-like live-vs-replay)
+        <select id="newsEnabled"><option value="1">On</option><option value="0">Off</option></select></label>
+    </div>
+    <div>
+      <h3>Fees &amp; anti-churn protection</h3>
+      <label>Buying fee % (e.g. 0.10 = 0.10% Binance spot)<input id="buyFeePct" type="number" min="0" max="5" step="0.05"></label>
+      <label>Selling fee % (e.g. 0.10 = 0.10%)<input id="sellFeePct" type="number" min="0" max="5" step="0.05"></label>
+      <label>Slippage % per side (charged in fill prices: buys pay up, sells receive less; counted ×2 in round-trip hurdle)<input id="slippagePct" type="number" min="0" max="5" step="0.05"></label>
+      <div id="feeHurdlePreview" class="regime-banner muted"></div>
+      <label>Rebalance drift band % (prevents fee-burning micro-trades)<input id="driftBandPct" type="number" min="1" max="25" step="1"></label>
+      <p class="hint">Recommended: 8%. Existing holdings are only resized if weight drifts by at least this band and beats switching fees.</p>
+      <button id="saveSettings" class="primary" style="margin-top:14px">Save settings &amp; re-evaluate</button>
+    </div>
+  </div>
+</section>
+
+<footer class="muted">
+  Strategy: closed-candle universe scan ranked by EMA/Wilder-RSI/MACD/Bollinger/SMA50/Donchian/Ichimoku/volume technicals + smoothed ADX chop filter + RSS news sentiment + 7-day price-change estimate; allocated in 5% chunks net of buy/sell fees &amp; slippage with holding-incumbency hysteresis, correlation filter, market-regime budget throttle, and ATR hard/trailing stops with 7d cooldowns.
+  Simulation only — not financial advice.
+</footer>
+<script src="app.js"></script>
+</body></html>

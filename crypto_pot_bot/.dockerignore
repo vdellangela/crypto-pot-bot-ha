@@ -1,0 +1,10 @@
+.git
+__pycache__
+*.pyc
+data/
+*.db
+*.db-wal
+*.db-shm
+pot_backup*.db
+repomix-output.xml
+best_params.json
