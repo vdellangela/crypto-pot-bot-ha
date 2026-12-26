@@ -1,8 +1,9 @@
 name: Crypto Pot Bot
 description: Simulation-first crypto pot bot dashboard (paper trading, no live trading)
-version: 1.0.1
+version: 1.0.2
 slug: crypto_pot_bot
 hassio_api: true
+homeassistant_api: true
 arch:
   - amd64
   - aarch64
