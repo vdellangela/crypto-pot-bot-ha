@@ -548,7 +548,7 @@ def scan_universe(force=False):
                              exclude=cooldown_coins(),
                              buy_fee=buy_fee, sell_fee=sell_fee, slippage=slippage,
                              current_weights=cur_w,
-                             risk_off_floor=0.35)  # same floor as replay default; severe risk-off invests at 35% of budget, not all-cash
+                             risk_off_floor=0.0)  # stay in cash on severe risk-off (aligned with replay default)
         pick_prices = {p["coin"]: cur_prices[p["coin"]] for p in picks if p["coin"] in cur_prices}
         missing = [p["coin"] for p in picks if p["coin"] not in pick_prices]
         if missing:

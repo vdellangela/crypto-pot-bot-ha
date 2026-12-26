@@ -268,27 +268,27 @@ def active_stop(entry, peak, atr_pct_val):
     if entry <= 0: return 0.0
     hard_d = max(0.12, min(0.25, 4 * atr_pct_val / 100))
     stop = entry * (1 - hard_d)
-    if peak >= entry * 1.12:
-        trail_d = max(0.06, min(0.20, 2.5 * atr_pct_val / 100))
+    if peak >= entry * 1.15:
+        trail_d = max(0.08, min(0.22, 2.8 * atr_pct_val / 100))
         stop = max(stop, peak * (1 - trail_d))
-        if peak >= entry * 1.25:
-            stop = max(stop, peak * (1 - trail_d / 2))
+        if peak >= entry * 1.40:
+            stop = max(stop, peak * (1 - trail_d * 0.75))
     return stop
 
 def stop_exit(entry, peak, price, atr_pct_val, round_trip_fee=0.002):
     """Freqtrade-style risk exits. Returns (should_exit, reason, active_stop_price).
     Hard stop: clamp(4*ATR%, 12%, 25%) below entry.
-    Trailing: once +12% in profit, trail clamp(2.5*ATR%, 6%, 20%) below the peak.
-    Minimal-ROI lock: +25% seen then half the trail distance given back exits too."""
+    Trailing: once +15% in profit, trail clamp(2.8*ATR%, 8%, 22%) below the peak.
+    Minimal-ROI lock: +40% seen then 0.75x trail distance given back exits too."""
     if entry <= 0 or price <= 0: return False, "", 0.0
     hard_d = max(0.12, min(0.25, 4 * atr_pct_val / 100))
     hard_stop = entry * (1 - hard_d)
     if price <= hard_stop:
         return True, f"hard stop {price/entry-1:+.1%} (stop {hard_stop:.4g})", hard_stop
-    if peak >= entry * 1.12:
-        trail_d = max(0.06, min(0.20, 2.5 * atr_pct_val / 100))
+    if peak >= entry * 1.15:
+        trail_d = max(0.08, min(0.22, 2.8 * atr_pct_val / 100))
         trail_stop = peak * (1 - trail_d)
-        roi_lock = peak >= entry * 1.25 and price <= peak * (1 - trail_d / 2)
+        roi_lock = peak >= entry * 1.40 and price <= peak * (1 - trail_d * 0.75)
         if price <= trail_stop:
             return True, f"trailing stop {price/peak-1:+.1%} from peak (was {peak/entry-1:+.1%})", trail_stop
         if roi_lock:
@@ -740,10 +740,9 @@ def decide_targets(evals, coins, mode="watchlist", *, forecasts=None, picks=None
 def replay(contributions, daily_by_coin, coins, volumes=None, max_picks=5,
            auto=False, cash_reserve=0.10, buy_fee=FEE, sell_fee=FEE,
            slippage=0.001, drift_band=0.08, end_date=None, universe_note=None,
-           dd_limit=None, repick_gaps=(7, 14), risk_off_floor=0.35, repick_offset_days=0):
-    # risk_off_floor default 0.35: adopted for replay only after the 2021-2025
-    # shifted-schedule A/B gate passed (see backtest_history report). Live
-    # select_picks/decide_targets defaults remain 0.0 (exit to cash).
+           dd_limit=None, repick_gaps=(7, 14), risk_off_floor=0.0, repick_offset_days=0):
+    # risk_off_floor default 0.0: exit to cash in severe risk-off (scale 0),
+    # matching live select_picks/decide_targets and avoiding forced bear drawdowns.
     """Day-by-day simulation with realistic execution timing.
 
     Timing contract (no look-ahead):
@@ -1048,14 +1047,19 @@ def replay(contributions, daily_by_coin, coins, volumes=None, max_picks=5,
                         repick_gap = repick_gap_days(last_regime_scale, repick_on, repick_off)
                 tw = auto_tw or last_weights
             else:
-                fc_map = {c: forecast([x["c"] for x in daily_by_coin[c][:idxs[c] + 1][-120:]], evals[c])
-                          for c in coins if c in idxs and idxs[c] >= 30 and c not in blocked}
-                tw = decide_targets({c: evals.get(c, {"score": 0}) for c in coins}, coins,
-                                    mode="watchlist", cash_reserve=cash_reserve,
-                                    fee_hurdle=buy_fee + sell_fee + 2 * slippage,
-                                    forecasts=fc_map,
-                                    cooldown=[c for c, exp in cooldown.items() if day_i < exp]) \
-                     if len(evals) == len(coins) else last_weights
+                if day_i >= repick_offset_days and (auto_tw is None or day_i - last_pick_i >= repick_gap or d in contrib_by_date):
+                    fc_map = {c: forecast([x["c"] for x in daily_by_coin[c][:idxs[c] + 1][-120:]], evals[c])
+                              for c in coins if c in idxs and idxs[c] >= 30 and c not in blocked}
+                    if len(evals) == len(coins):
+                        auto_tw = decide_targets({c: evals.get(c, {"score": 0}) for c in coins}, coins,
+                                                 mode="watchlist", cash_reserve=cash_reserve,
+                                                 fee_hurdle=buy_fee + sell_fee + 2 * slippage,
+                                                 forecasts=fc_map,
+                                                 cooldown=[c for c, exp in cooldown.items() if day_i < exp])
+                        last_pick_i = day_i
+                        last_regime_scale = market_regime(evals)["scale"]
+                        repick_gap = repick_gap_days(last_regime_scale, repick_on, repick_off)
+                tw = auto_tw or last_weights
             for c in blocked:   # bad data: no signal buys/sells; held coins just hold
                 tw[c] = cur_w.get(c, 0.0) if holdings[c] > 0 else 0.0
             if kill_tripped:    # drawdown kill switch: no new buys, sells/stops still run
