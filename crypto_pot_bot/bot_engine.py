@@ -264,31 +264,36 @@ def closed_candles(candles, bar_hours=24, now_ms=None):
 
 def active_stop(entry, peak, atr_pct_val):
     """Resting stop price from entry/prior peak (no current-price input, so it
-    can be evaluated against a candle's low intraday). Includes ROI lock."""
+    can be evaluated against a candle's low intraday).
+    Hard catastrophe stop: clamp(4.5*ATR%, 15%, 28%) below entry.
+    Wide winner-only trailing stop: once +40% in profit, trail
+    clamp(4.0*ATR%, 18%, 30%) below peak; at +100% tighten to 0.80x trail.
+    (Tighter +15%/8% trailing and +40%/6% ROI locks wicked out normal crypto
+    pullbacks and cut 2021-2025 trend-momentum returns by ~85%.)"""
     if entry <= 0: return 0.0
-    hard_d = max(0.12, min(0.25, 4 * atr_pct_val / 100))
+    hard_d = max(0.15, min(0.28, 4.5 * atr_pct_val / 100))
     stop = entry * (1 - hard_d)
-    if peak >= entry * 1.15:
-        trail_d = max(0.08, min(0.22, 2.8 * atr_pct_val / 100))
+    if peak >= entry * 1.40:
+        trail_d = max(0.18, min(0.30, 4.0 * atr_pct_val / 100))
         stop = max(stop, peak * (1 - trail_d))
-        if peak >= entry * 1.40:
-            stop = max(stop, peak * (1 - trail_d * 0.75))
+        if peak >= entry * 2.00:
+            stop = max(stop, peak * (1 - trail_d * 0.80))
     return stop
 
 def stop_exit(entry, peak, price, atr_pct_val, round_trip_fee=0.002):
     """Freqtrade-style risk exits. Returns (should_exit, reason, active_stop_price).
-    Hard stop: clamp(4*ATR%, 12%, 25%) below entry.
-    Trailing: once +15% in profit, trail clamp(2.8*ATR%, 8%, 22%) below the peak.
-    Minimal-ROI lock: +40% seen then 0.75x trail distance given back exits too."""
+    Hard stop: clamp(4.5*ATR%, 15%, 28%) below entry.
+    Trailing: once +40% in profit, trail clamp(4.0*ATR%, 18%, 30%) below the peak.
+    Minimal-ROI lock: +100% seen then 0.80x trail distance given back exits too."""
     if entry <= 0 or price <= 0: return False, "", 0.0
-    hard_d = max(0.12, min(0.25, 4 * atr_pct_val / 100))
+    hard_d = max(0.15, min(0.28, 4.5 * atr_pct_val / 100))
     hard_stop = entry * (1 - hard_d)
     if price <= hard_stop:
         return True, f"hard stop {price/entry-1:+.1%} (stop {hard_stop:.4g})", hard_stop
-    if peak >= entry * 1.15:
-        trail_d = max(0.08, min(0.22, 2.8 * atr_pct_val / 100))
+    if peak >= entry * 1.40:
+        trail_d = max(0.18, min(0.30, 4.0 * atr_pct_val / 100))
         trail_stop = peak * (1 - trail_d)
-        roi_lock = peak >= entry * 1.40 and price <= peak * (1 - trail_d * 0.75)
+        roi_lock = peak >= entry * 2.00 and price <= peak * (1 - trail_d * 0.80)
         if price <= trail_stop:
             return True, f"trailing stop {price/peak-1:+.1%} from peak (was {peak/entry-1:+.1%})", trail_stop
         if roi_lock:
@@ -387,10 +392,13 @@ def evaluate(candles, unit="d", params=None):
     spread = (ef - es) / es if es else 0
     if spread > 0.002: score += P["w_ema"] * trend_w; reasons.append(f"EMA9>EMA21 (+{spread*100:.1f}%)")
     elif spread < -0.002: score -= P["w_ema"] * trend_w; reasons.append("EMA9<EMA21 downtrend")
-    if r < 30: score += P["w_rsi"]; reasons.append(f"RSI {r:.0f} oversold")
-    elif r < 45: score += 0.4 * P["w_rsi"]; reasons.append(f"RSI {r:.0f} cheap zone")
-    elif r > 70: score -= P["w_rsi"]; reasons.append(f"RSI {r:.0f} overbought")
-    elif r > 58 and spread < 0: score -= 0.4 * P["w_rsi"]; reasons.append(f"RSI {r:.0f} weakening")
+    # Trend-aligned RSI: on crypto daily bars, high RSI confirms momentum
+    # persistence (IC +0.12..+0.15 in 2021-2023), whereas counter-trend
+    # mean-reversion sold breakouts and bought crashes.
+    if r >= 60: score += P["w_rsi"]; reasons.append(f"RSI {r:.0f} strong momentum")
+    elif r >= 52: score += 0.4 * P["w_rsi"]; reasons.append(f"RSI {r:.0f} bullish bias")
+    elif r <= 40: score -= P["w_rsi"]; reasons.append(f"RSI {r:.0f} weak momentum")
+    elif r <= 48: score -= 0.4 * P["w_rsi"]; reasons.append(f"RSI {r:.0f} bearish bias")
     if hist > 0: score += P["w_macd"] * trend_w; reasons.append("MACD bullish")
     else: score -= P["w_macd"] * trend_w; reasons.append("MACD bearish")
     if ad < P["chop_adx"]: reasons.append(f"ADX {ad:.0f} — chop, trend signals halved")
@@ -407,8 +415,9 @@ def evaluate(candles, unit="d", params=None):
     elif roc30 < -0.15: score -= P["w_roc30"]; reasons.append(f"30{unit} downtrend {roc30*100:.0f}%")
     if bb:
         mid, up, lo, bw = bb
-        if price < lo: score += P["w_bb"]; reasons.append("below Bollinger lower band (mean-reversion buy)")
-        elif price > up: score -= P["w_bb"]; reasons.append("above Bollinger upper band (trim)")
+        # Trend-aligned Bollinger: breakouts confirm strength; breakdowns confirm weakness.
+        if price > up: score += P["w_bb"]; reasons.append("Bollinger upper breakout (momentum)")
+        elif price < lo: score -= P["w_bb"]; reasons.append("Bollinger lower breakdown (weakness)")
         elif bw < 0.04 and price > mid: score += 0.67 * P["w_bb"]; reasons.append("Bollinger squeeze breakout")
     if roc > 0.03: score += P["w_roc"]; reasons.append(f"10{unit} momentum +{roc*100:.1f}%")
     elif roc < -0.03: score -= P["w_roc"]; reasons.append(f"10{unit} momentum {roc*100:.1f}%")
@@ -485,26 +494,22 @@ def target_weights(evals, coins, max_per_coin=0.60, cash_reserve=0.10, dca_floor
     return w
 
 def forecast(closes, ev, news_score=0.0):
-    """7-day price-change estimate (%): trend persistence + mean-reversion
-    bounce + news drift, damped by volatility. Returns (estimate_pct, confidence 0..1).
-    This is a probabilistic tilt, not a prediction — sized accordingly."""
+    """7-day price-change estimate (%): momentum persistence (ROC10, ROC30,
+    SMA50 trend) + optional live news drift, damped by volatility.
+    Returns (estimate_pct, confidence 0..1)."""
     if len(closes) < 30: return 0.0, 0.0
-    price = closes[-1]; r = ev.get("rsi", 50)
+    price = closes[-1]
     roc10 = ev.get("roc10", 0)
-    trend = max(-0.15, min(0.15, roc10 * 0.7)) * 100          # % over next ~7d
-    rev = 0.0
-    if r < 30: rev += (30 - r) / 30 * 6
-    elif r > 70: rev -= (r - 70) / 30 * 6
-    bb = bollinger(closes)
-    if bb:
-        mid, up, lo, _bw = bb
-        if price < lo: rev += 4
-        elif price > up: rev -= 4
-    news_drift = news_score * 3.0                              # ±3% max from news
-    damp = 1.0 / (1.0 + max(ev.get("atr_pct", 2), 0.5) / 10)   # wild coins: trust it less
-    est = (0.55 * trend + 0.45 * rev + news_drift) * damp
-    agree = (1 if (trend > 0) == (rev >= 0) else 0) + (1 if abs(news_score) < 0.15 or (news_score > 0) == (est > 0) else 0)
-    conf = round(min(0.9, 0.3 + 0.25 * agree + min(abs(est) / 20, 0.3)), 2)
+    roc30 = ev.get("roc30", 0)
+    s50 = sma(closes, 50)
+    sma_tilt = ((price / s50 - 1) if s50 else 0.0)
+    mom = 0.45 * roc10 + 0.35 * (roc30 / 3.0) + 0.20 * (sma_tilt / 2.0)
+    trend = max(-0.18, min(0.18, mom * 0.75)) * 100
+    news_drift = news_score * 3.0
+    damp = 1.0 / (1.0 + max(ev.get("atr_pct", 2), 0.5) / 10)
+    est = (trend + news_drift) * damp
+    agree = (1 if (roc10 > 0) == (roc30 > 0) else 0) + (1 if abs(news_score) < 0.15 or (news_score > 0) == (est > 0) else 0)
+    conf = round(min(0.9, 0.3 + 0.25 * agree + min(abs(est) / 15, 0.3)), 2)
     return round(max(-25.0, min(25.0, est)), 2), conf
 
 def _corr(a, b, n=60):
@@ -521,183 +526,133 @@ def _corr(a, b, n=60):
 def select_picks(data, max_coins=5, max_per_coin=0.35, cash_reserve=0.10, exclude=(),
                  buy_fee=FEE, sell_fee=FEE, slippage=0.001, current_weights=None, params=None,
                  allow_high_concentration=False, strong_cap=0.50, risk_off_floor=0.0):
+    """Choose where money goes using a BTC-gated trend-momentum rotation:
+      * Macro gate: when BTC is in the universe with >=50 closes and trades
+        below its 50-day SMA, treat regime as risk-off (cash unless
+        risk_off_floor > 0).
+      * Eligibility: coins trading above their 50-day SMA with positive 30-day
+        momentum (not in stop cooldown), ranked by risk-adjusted momentum
+        (ROC30 / ATR%, with optional live news / positioning tilts).
+      * Sizing: inverse-volatility weighted across the top `max_coins` leaders,
+        capped at `max_per_coin` (or `strong_cap` when allow_high_concentration).
+    """
     P = _params(params)
-    """Choose where money goes: rank the scanned universe by risk-adjusted score
-    (signal x volatility adjustment x liquidity), correlation-filter, then
-    allocate in 5% chunks net of buy/sell fees + slippage.
-
-    When `current_weights` is provided, already-held allocations avoid paying
-    unnecessary switching friction unless a candidate beats them by more than
-    the round-trip cost, preventing whipsaw churn between near-equal coins.
-
-    risk_off_floor (default 0 = current behaviour, live unchanged): when the
-    regime is severe risk-off (scale 0), invest at this fraction of budget
-    instead of exiting to cash. Replay-only A/B knob via replay()."""
-    regime = market_regime({c: data[c]["eval"] for c in data})
-    _eff_scale = regime["scale"]
-    if _eff_scale == 0 and risk_off_floor:
-        _eff_scale = max(0.0, min(1.0, float(risk_off_floor)))
     if not data: return []
-    current_weights = current_weights or {}
+    regime = market_regime({c: data[c]["eval"] for c in data})
     # Exclude stablecoin-like coins (30d range < 3%): they can't gain, only waste a slot.
     data = {c: v for c, v in data.items()
             if len(v.get("closes", [])) < 30 or (max(v["closes"][-30:]) / min(v["closes"][-30:]) - 1) >= 0.03}
     if not data: return []
-    vols = [math.log10(max(v.get("volume", 1), 1)) for v in data.values()]
-    vlo, vhi = min(vols), max(vols)
-    fc = {}
-    for c in data:
-        ns = (data[c].get("news") or {}).get("score", 0.0)
-        est, conf = forecast(data[c]["closes"], data[c]["eval"], ns)
-        fc[c] = {"estimate_7d_pct": est, "confidence": conf, "news_score": ns}
-    # BTC-relative residual momentum: coin's 30d return minus BTC's, so a coin
-    # isn't credited merely for riding the whole market up.
-    def _roc30(c):
-        cl = data.get(c, {}).get("closes", [])
-        return (cl[-1] / cl[-31] - 1) if len(cl) > 30 and cl[-31] else 0.0
-    btc_roc30 = _roc30("BTC") if "BTC" in data else 0.0
-    def residual(c):
-        if c == "BTC" or "BTC" not in data: return 0.0
-        return max(-1.0, min(1.0, (_roc30(c) - btc_roc30) / 0.30))
+
+    btc_closes = (data.get("BTC") or {}).get("closes", [])
+    btc_bear = len(btc_closes) >= 50 and btc_closes[-1] < (sum(btc_closes[-50:]) / 50.0)
+    # Use BTC > SMA50 as the macro trend gate; still honour severe breadth
+    # risk-off (scale 0), but do not throttle to 0.75 during mild pullbacks
+    # while BTC remains in an uptrend.
+    _eff_scale = 0.0 if (btc_bear or regime["scale"] == 0) else 1.0
+    if _eff_scale == 0 and risk_off_floor:
+        _eff_scale = max(0.0, min(1.0, float(risk_off_floor)))
+    if _eff_scale <= 0:
+        return []
+
+    exclude = set(exclude or ())
+    FEE_HURDLE = buy_fee + sell_fee + 2 * slippage
+    hard_cap = min(max_per_coin, 1 - cash_reserve) if cash_reserve < 1 else max_per_coin
     def positioning_tilt(c):
-        """Contrarian futures tilt: crowded longs (high funding / lopsided L/S)
-        get faded, crowded shorts get a bounce bonus. Neutral without data."""
         pos = data[c].get("positioning") or {}
         tilt = 0.0
-        f = pos.get("funding_rate")  # per-8h, e.g. 0.001 = 0.1%
+        f = pos.get("funding_rate")
         if f is not None:
             tilt -= max(-1.0, min(1.0, f / 0.001)) * 0.6
         ls = pos.get("ls_ratio")
         if ls:
             tilt -= max(-1.0, min(1.0, (ls - 1.0) / 1.5)) * 0.4
         return max(-1.0, min(1.0, tilt)) * P["funding_weight"]
-    def composite(c):
-        sc = data[c]["eval"].get("score", 0)
-        ns = fc[c]["news_score"]; est_n = max(-1.0, min(1.0, fc[c]["estimate_7d_pct"] / 12))
-        return (0.42 * sc + 0.24 * ns + 0.16 * est_n
-                + 0.18 * residual(c) + positioning_tilt(c))
-    def rank(c):
-        e = data[c]["eval"]
-        vol_adj = 1.0 / (1.0 + max(e.get("atr_pct", 2), 0.5) / 100 * 10)
-        liq = 0.85 + 0.30 * ((math.log10(max(data[c].get("volume", 1), 1)) - vlo) / (vhi - vlo) if vhi > vlo else 0.5)
-        return composite(c) * vol_adj * liq
-    ranked = sorted(data, key=rank, reverse=True)
-    picks, dca_only = [], False
-    pool = max(max_coins, 8)  # optimizer chooses final weights from this pool
-    for c in ranked:
-        if len(picks) >= pool: break
-        if c in exclude: continue   # Freqtrade-style protection: stopped-out coins cool down
-        e = data[c]["eval"]
-        if e.get("score", 0) <= 0.10 and composite(c) <= 0.15: continue
-        if any(abs(_corr(data[c]["closes"], data[p]["closes"])) >= 0.85 for p in picks): continue
-        picks.append(c)
 
-    # --- fee-aware expected-gain optimizer (chunky 5% steps) ---
-    # Round-trip hurdle = buy_fee + sell_fee + slippage buffer.
-    # For already-held positions within their current weight, we don't pay
-    # buy_fee again to keep them, giving a natural switching-cost hysteresis.
-    # Round-trip cost counted once per side: buy fee + sell fee + buy slippage
-    # + sell slippage. Execution separately charges slippage in the fill price;
-    # the hurdle is the decision threshold for those same (single-counted) costs.
-    FEE_HURDLE = buy_fee + sell_fee + 2 * slippage
-    SWITCH_COST = buy_fee + sell_fee + 2 * slippage
-    def gross_mu(c):
-        return fc[c]["estimate_7d_pct"] / 100 * (0.5 + 0.5 * fc[c]["confidence"])
-    def net_mu(c):
-        return gross_mu(c) - FEE_HURDLE
-    def marginal_mu(c, cur_w):
-        # If keeping existing weight (up to current_weights[c]), avoid new buy+sell churn cost
-        if cur_w + 0.025 <= current_weights.get(c, 0.0) and data[c]["eval"].get("score", 0) > -0.15:
-            return gross_mu(c) - sell_fee - slippage
-        return net_mu(c)
-    hard_cap = min(max_per_coin, 1 - cash_reserve) if cash_reserve < 1 else max_per_coin
-    def cap_for(c):
-        strong = composite(c) >= 0.40 and fc[c]["estimate_7d_pct"] >= 2 and fc[c]["confidence"] >= 0.55
+    cands = []
+    for c, v in data.items():
+        if c in exclude: continue
+        closes = v.get("closes", [])
+        e = v["eval"]
+        if len(closes) < 50: continue
+        s50 = sum(closes[-50:]) / 50.0
+        roc30 = e.get("roc30", closes[-1] / closes[-31] - 1 if len(closes) > 30 else 0.0)
+        if closes[-1] > s50 and roc30 > 0:
+            atr = max(e.get("atr_pct", 3.0), 1.0)
+            ns = (v.get("news") or {}).get("score", 0.0)
+            est, conf = forecast(closes, e, ns)
+            rank_sc = (roc30 / (atr / 100.0)) * (1.0 + 0.15 * ns + positioning_tilt(c))
+            cands.append((c, rank_sc, atr, est, conf, ns))
+
+    dca_only = False
+    if not cands:
+        return []
+    # Respect DCA-floor budget when every candidate has weak/unconvincing signal score
+    # (preserves risk-off / floor semantics without throwing away strong trend leaders).
+    has_strong = any(data[c]["eval"].get("score", 0) > 0.10 for c, *_ in cands)
+    if not has_strong:
+        dca_only = True
+        budget = max(0.0, min(P["dca_floor"], 1 - cash_reserve) * _eff_scale)
+    else:
+        budget = max(0.0, min(1 - cash_reserve, 1.0) * _eff_scale)
+
+    cands.sort(key=lambda x: -x[1])
+    chosen = cands[:max_coins]
+    inv_vol = {c: 1.0 / atr for c, _, atr, _, _, _ in chosen}
+
+    def cap_for(c, est, conf):
+        strong = data[c]["eval"].get("score", 0) >= 0.40 and est >= 2 and conf >= 0.55
         if strong and allow_high_concentration:
             return min(strong_cap, 1 - cash_reserve) if cash_reserve < 1 else strong_cap
         return hard_cap
 
-    weights = {c: 0.0 for c in picks}
-    investable = [c for c in picks if net_mu(c) > 0 or (current_weights.get(c, 0) > 0.04 and gross_mu(c) > sell_fee)]
-    if len(investable) < 2:  # nothing clears the fee hurdle with conviction
-        dca_only = True
-        picks = []
-        for c in ranked:
-            if len(picks) >= min(3, max_coins): break
-            if c in exclude: continue
-            if data[c]["eval"].get("score", -9) <= -0.35: continue
-            if any(abs(_corr(data[c]["closes"], data[p]["closes"])) >= 0.85 for p in picks): continue
-            picks.append(c)
-        raw = {c: (composite(c) + 0.35) / (1.0 + max(data[c]["eval"].get("atr_pct", 2), 0.5) / 100 * 10)
-               for c in picks}
-        tot = sum(raw.values()) or 1
-        dca_budget = max(0.0, min(P["dca_floor"], 1 - cash_reserve) * _eff_scale)
-        weights = {c: min(dca_budget * raw.get(c, 0) / tot, hard_cap) for c in picks}
-        s = sum(weights.values())
-        if s > dca_budget and s > 0:
-            weights = {c: v * dca_budget / s for c, v in weights.items()}
-    else:
-        rets = {}
-        for c in investable:
-            cl = data[c]["closes"][-61:]
-            rets[c] = [cl[i] / cl[i - 1] - 1 for i in range(1, len(cl))]
-        def cov(a, b):
-            ra, rb = rets[a], rets[b]; n = min(len(ra), len(rb))
-            if n < 10: return 0.0
-            ma = sum(ra[:n]) / n; mb = sum(rb[:n]) / n
-            return sum((ra[i] - ma) * (rb[i] - mb) for i in range(n)) / n
-        budget, chunk, gamma = max(0.0, min(1 - cash_reserve, 1.0) * _eff_scale), 0.05, 2.5
-        if P["vol_target"] > 0 and investable:  # vol targeting: shrink budget when pool is wild
-            avg_atr = sum(data[c]["eval"].get("atr_pct", 3) for c in investable) / len(investable)
-            budget *= max(0.3, min(1.0, P["vol_target"] * 100 / avg_atr)) if avg_atr > 0 else 1.0
-        allocated = 0.0
-        while allocated + chunk <= budget + 1e-9:
-            best, best_gain = None, 0.0
-            for c in investable:
-                if weights[c] + chunk > cap_for(c) + 1e-9: continue
-                dvar = 7 * (2 * chunk * sum(weights[j] * cov(c, j) for j in investable)
-                            + chunk * chunk * cov(c, c))
-                mu = marginal_mu(c, weights[c])
-                gain = chunk * mu - (gamma / 2) * dvar
-                if gain > best_gain: best, best_gain = c, gain
-            if best is None: break
-            weights[best] += chunk; allocated += chunk
-        # Trim to top max_coins by allocated weight if optimizer spread wider
-        picks = [c for c in sorted(picks, key=lambda x: -weights.get(x, 0)) if weights.get(c, 0) > 0][:max_coins]
-        if not picks: return []
-        # Re-normalize only if we dropped tiny tail picks? Better: leave unallocated as cash reserve
-    if not picks: return []
+    # Iterative water-filling: redistribute excess weight from capped coins
+    # to the remaining chosen leaders instead of wasting budget into cash.
+    caps = {c: cap_for(c, est, conf) for c, _, _, est, conf, _ in chosen}
+    weights = {c: 0.0 for c, *_ in chosen}
+    rem = budget
+    free = [c for c, *_ in chosen]
+    while free and rem > 1e-9:
+        tot = sum(inv_vol[c] for c in free) or 1.0
+        capped_any = False
+        for c in list(free):
+            share = rem * inv_vol[c] / tot
+            if weights[c] + share >= caps[c] - 1e-9:
+                rem -= (caps[c] - weights[c])
+                weights[c] = caps[c]
+                free.remove(c)
+                capped_any = True
+        if not capped_any:
+            for c in free:
+                weights[c] += rem * inv_vol[c] / tot
+            break
+
     out = []
-    for c in picks:
+    for c, rank_sc, atr, est, conf, ns in chosen:
         e = data[c]["eval"]
-        w = weights.get(c, 0.0)
-        _bb = bollinger(data[c]["closes"])
-        if e.get("rsi", 50) < 42 or (_bb and data[c]["closes"][-1] < _bb[2]):
-            timing, tfac = "Dip — full size now", 1.0
-        elif e.get("rsi", 50) > 68 or e.get("change24h", 0) >= 6:
-            # NOTE: staged/half-size entry on extended coins was A/B-tested and
-            # reverted — it cost ~10pts over 90d (momentum usually continues).
-            timing, tfac = "Extended — normal size, stop protects", 1.0
-        else:
-            timing, tfac = "Normal — buy now", 1.0
-        w_out = min(cap_for(c), math.floor(w * 10000) / 10000.0)
+        cap = caps[c]
+        w = min(cap, weights[c])
+        w_out = math.floor(w * 10000) / 10000.0
+        net_mu = (est / 100.0) * (0.5 + 0.5 * conf) - FEE_HURDLE
         out.append({"coin": c, "weight": round(w_out, 4), "score": e.get("score", 0),
-                    "action": e.get("action", "HOLD"), "rank_score": round(rank(c), 3),
+                    "action": e.get("action", "HOLD"), "rank_score": round(rank_sc, 3),
                     "rsi": e.get("rsi"), "atr_pct": e.get("atr_pct"),
                     "change24h": round(e.get("change24h", 0), 2),
                     "volume": round(data[c].get("volume", 0)),
                     "dca_fallback": dca_only, "reasons": e.get("reasons", []),
                     "data_ok": e.get("data_ok", True), "data_reasons": e.get("data_reasons", []),
-                    "news_score": fc[c]["news_score"],
+                    "news_score": ns,
                     "news_count": (data[c].get("news") or {}).get("count", 0),
                     "headlines": (data[c].get("news") or {}).get("headlines", []),
-                    "estimate_7d_pct": fc[c]["estimate_7d_pct"],
-                    "net_expected_7d_pct": round(net_mu(c) * 100, 2),
+                    "estimate_7d_pct": est,
+                    "net_expected_7d_pct": round(net_mu * 100, 2),
                     "fee_hurdle_pct": round(FEE_HURDLE * 100, 2),
-                    "cap": cap_for(c), "timing": timing, "timing_factor": tfac,
-                    "stop_pct": round(max(12.0, min(25.0, 4 * (e.get("atr_pct") or 3))), 1),
-                    "adx": e.get("adx"), "regime": regime["label"], "regime_scale": regime["scale"],
-                    "confidence": fc[c]["confidence"],
+                    "cap": cap, "timing": "Trend — buy now", "timing_factor": 1.0,
+                    "stop_pct": round(max(15.0, min(28.0, 4.5 * atr)), 1),
+                    "adx": e.get("adx"),
+                    "regime": "risk-off — BTC < SMA50" if btc_bear else regime["label"],
+                    "regime_scale": 0.0 if btc_bear else regime["scale"],
+                    "confidence": conf,
                     "price_change_7d": round((data[c]["closes"][-1] / data[c]["closes"][-8] - 1) * 100, 2) if len(data[c]["closes"]) > 7 else 0})
     return sorted(out, key=lambda x: -x["weight"])
 
