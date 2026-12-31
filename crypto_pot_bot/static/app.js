@@ -275,6 +275,42 @@ function renderCharts(d) {
   }
 }
 
+function sidePill(side, reason) {
+  const r = String(reason || "").toUpperCase();
+  const isStop = side === "SELL" && r.includes("STOP");
+  const cls = side === "BUY" ? "buy" : (isStop ? "stop" : "sell");
+  const label = isStop ? "STOP" : side;
+  return `<span class="side-pill ${cls}">${label}</span>`;
+}
+
+function renderLiveLog(d) {
+  const el = $("liveLog"); if (!el) return;
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const lines = [];
+  const push = (ts, tag, cls, msg) => lines.push({ts: String(ts || ""), tag, cls, msg});
+  const nowTs = new Date().toISOString();
+  const rg = d.regime || {};
+  const rgLabel = rg.label || "scanning…";
+  const rgScale = rg.scale != null ? rg.scale : 1;
+  push(nowTs, rgScale === 0 ? "WARN" : "INFO", rgScale === 0 ? "warn" : "info",
+       `Regime: ${rgLabel} (breadth ${rg.breadth != null ? Math.round(rg.breadth*100)+"%" : "–"}, scale ${rgScale})`);
+  (d.alerts || []).forEach(a => push(a.ts, String(a.kind || "alert").toUpperCase().slice(0, 6), a.kind === "stop" ? "stop" : "warn", `${a.coin ? a.coin + " · " : ""}${a.message || ""}`));
+  (d.data_skips || []).forEach(a => push(a.ts, "SKIP", "skip", `${a.coin ? a.coin + " · " : ""}${a.message || ""}`));
+  (d.trades || []).slice(0, 18).forEach(t => {
+    const isStop = t.side === "SELL" && String(t.reason || "").toUpperCase().includes("STOP");
+    const tag = isStop ? "STOP" : t.side;
+    const cls = t.side === "BUY" ? "buy" : (isStop ? "stop" : "sell");
+    const pnl = t.realized_pnl != null ? ` · P&L ${fmtSigned(t.realized_pnl)}` : "";
+    push(t.ts, tag, cls, `${t.coin} ${fmt(t.usd)} @ ${fmtP(t.price)}${pnl}${t.reason ? " · " + t.reason : ""}`);
+  });
+  (d.cooldowns || []).forEach(c => push(nowTs, "WAIT", "skip", `${c.coin} stop cooldown until ${fmtDateAU(c.until)}`));
+  lines.sort((a, b) => b.ts.localeCompare(a.ts));
+  el.innerHTML = lines.slice(0, 40).map(l => {
+    const t = l.ts ? l.ts.slice(11, 19) : "--:--:--";
+    return `<div class="log-line"><span class="log-ts">${esc(t)}</span><span class="log-tag ${l.cls}">${esc(l.tag)}</span><span class="log-msg">${esc(l.msg)}</span></div>`;
+  }).join("") || `<div class="muted">No events yet — waiting for next poll.</div>`;
+}
+
 function renderTradeRows(trades) {
   const sideF = $("tradeSideFilter").value || "ALL";
   const coinF = $("tradeCoinFilter").value || "ALL";
@@ -285,7 +321,7 @@ function renderTradeRows(trades) {
     filtered.map(t => `<tr>
       <td>${fmtDateTimeAU(t.ts)}</td>
       <td><strong>${t.coin}</strong></td>
-      <td class="${t.side==="BUY"?"pos":"neg"}">${t.side}</td>
+      <td>${sidePill(t.side, t.reason)}</td>
       <td>${fmt(t.usd)}</td>
       <td class="muted">${fmt(t.fee || 0)}</td>
       <td>${t.qty}</td>
@@ -325,12 +361,22 @@ async function refresh() {
   lastData = d; const st = d.settings, sim = st.simulation_on === "1";
   $("simToggle").classList.toggle("on", sim); $("simToggle").setAttribute("aria-checked", sim);
   $("simState").textContent = sim ? "ON" : "OFF"; $("simState").className = sim ? "pos" : "neg";
+  const ld = $("liveDot"); if (ld) ld.className = "live-dot " + (sim ? "on" : "off");
+  const hr = $("hdrRegime");
+  if (hr) {
+    const rg = d.regime || {};
+    const sc = rg.scale;
+    if (sc === 0) { hr.className = "regime-chip off"; hr.textContent = "RISK-OFF · CASH"; }
+    else if (sc != null && sc < 1) { hr.className = "regime-chip mid"; hr.textContent = "MIXED REGIME"; }
+    else { hr.className = "regime-chip on"; hr.textContent = "RISK-ON"; }
+  }
   $("botStatus").textContent = sim ? "monitoring & paper-trading" : "paused — simulation off";
   $("pollCount").textContent = d.poll_count; $("source").textContent = d.source || "–";
   $("lastUpdated").textContent = fmtDateTimeAU(new Date().toISOString());
   $("modeReason").textContent = d.mode_reason || "";
   $("errorBox").textContent = d.last_error || "";
   renderAlerts(d);
+  renderLiveLog(d);
 
   setField("pollSelect", st.poll_seconds); setField("watchlist", st.watchlist);
   setField("maxPer", st.max_per_coin); setField("reserve", st.cash_reserve);
@@ -346,7 +392,14 @@ async function refresh() {
   $("kLivePnl").innerHTML = d.cum_contributed > 0
     ? `<span class="${(ps.net_pnl||0) >= 0 ? "pos" : "neg"}">${fmtSigned(ps.net_pnl)} (${(ps.net_pnl_pct||0) >= 0 ? "+" : ""}${ps.net_pnl_pct || 0}%)</span> vs ${fmt(d.cum_contributed)} put in`
     : "Add a contribution to start";
-  $("kLiveDetail").textContent = `Cash ${fmt(d.paper.cash)} · Invested ${fmt(d.paper.invested)}`;
+  const kCash = $("kCash");
+  if (kCash) kCash.textContent = fmt(d.paper.cash);
+  const cashPct = d.paper.value > 0 ? Math.round(d.paper.cash / d.paper.value * 100) : 100;
+  $("kLiveDetail").textContent = `Invested ${fmt(d.paper.invested)} (${100 - cashPct}%) · ${cashPct}% cash`;
+  const pd0 = d.pos_details || [];
+  const maxPk = parseInt(st.max_picks || 5, 10);
+  const kpc = $("kPosCount"); if (kpc) kpc.textContent = `${pd0.length} / ${maxPk}`;
+  const opm = $("openPosMeta"); if (opm) opm.textContent = `${pd0.length} / ${maxPk} max`;
 
   // KPI 2: Net gain & fees breakdown
   $("kNetAfterFees").innerHTML = `<span class="${(ps.net_after_exit_fees||0)>=0?"pos":"neg"}">${fmtSigned(ps.net_after_exit_fees)}</span>`;
@@ -390,6 +443,22 @@ async function refresh() {
   $("splitLegend").textContent = segs.map(s => `${s.label} ${fmt(s.v)} (${liveVal ? (s.v/liveVal*100).toFixed(1) : 0}%)`).join(" · ");
 
   const pd = d.pos_details || [];
+  const cpw = $("compactPosWrap");
+  if (cpw) {
+    cpw.innerHTML = pd.length
+      ? `<table><thead><tr><th>Coin</th><th>Entry</th><th>Live</th><th>Stop</th><th>P&amp;L</th></tr></thead><tbody>` +
+        pd.map(h => {
+          const stopCls = h.stop_dist_pct <= 4 ? "neg" : (h.stop_dist_pct <= 8 ? "warn" : "muted");
+          return `<tr>
+            <td><span class="sw" style="background:${coinColor(h.coin)}"></span><strong>${h.coin}</strong></td>
+            <td>${fmtP(h.entry)}</td>
+            <td>${fmtP(h.price)}</td>
+            <td class="${stopCls}">${fmtP(h.stop_price)}</td>
+            <td class="${h.unrealized_pnl>=0?"pos":"neg"}">${fmtSigned(h.unrealized_pnl)}<br><span style="font-size:10.5px">${h.unrealized_pnl_pct>=0?"+":""}${h.unrealized_pnl_pct}%</span></td>
+          </tr>`;
+        }).join("") + `</tbody></table>`
+      : `<p class="muted" style="padding:18px 0">100% cash (${fmt(d.paper.cash)}) — no open positions right now.</p>`;
+  }
   const totCost = pd.reduce((a, h) => a + (h.cost_usd || 0), 0);
   const totUpnl = pd.reduce((a, h) => a + (h.unrealized_pnl || 0), 0);
   const totUpnlPct = totCost > 0 ? (totUpnl / totCost * 100) : 0;
@@ -435,7 +504,7 @@ async function refresh() {
       recent.map(t => `<tr>
         <td>${fmtDateTimeAU(t.ts)}</td>
         <td><strong>${t.coin}</strong></td>
-        <td class="${t.side==="BUY"?"pos":"neg"}">${t.side}</td>
+        <td>${sidePill(t.side, t.reason)}</td>
         <td>${fmt(t.usd)}</td>
         <td class="muted">${fmt(t.fee || 0)}</td>
         <td>${fmtP(t.price)}</td>
@@ -639,6 +708,8 @@ async function runWhatIf() {
 }
 
 $("whatifBtn").onclick = runWhatIf;
+const _rfBtn = $("refreshNowBtn");
+if (_rfBtn) _rfBtn.onclick = () => refresh();
 document.querySelectorAll(".w-preset").forEach(b => b.onclick = () => {
   $("wDate").value = fmtDateAU(daysAgoIso(parseInt(b.dataset.days, 10)));
   runWhatIf();

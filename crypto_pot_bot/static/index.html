@@ -1,26 +1,31 @@
 <!doctype html>
 <html lang="en-AU"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Crypto Pot Bot — Simulation Dashboard</title>
+<title>Crypto Pot Bot — Trading Dashboard</title>
 <link rel="stylesheet" href="style.css"></head>
 <body>
 <header>
   <div>
-    <h1>🪴 Crypto Pot Bot</h1>
-    <p class="sub">Simulation-first crypto bot · auto-picks coins by technicals + news + 7-day estimate, allocates net of configurable buy/sell fees + slippage · no exchange API needed</p>
+    <div class="brand">
+      <h1>CRYPTO/POT <span>TERMINAL</span></h1>
+      <span id="hdrRegime" class="regime-chip mid">LOADING…</span>
+    </div>
+    <p class="sub">BTC-gated trend-momentum rotation · paper trading · no exchange API keys</p>
   </div>
   <div class="controls">
+    <button id="refreshNowBtn" class="hdr-btn" title="Refresh overview now">↻ Refresh</button>
     <label class="switch-wrap">
-      <span id="simLabel">Simulation</span>
+      <span id="liveDot" class="live-dot on"></span>
+      <span id="simLabel">Sim</span>
       <button id="simToggle" class="switch on" role="switch" aria-checked="true"><span class="knob"></span></button>
       <strong id="simState">ON</strong>
     </label>
-    <span class="badge locked" title="Simulation only — no exchange API keys connected.">🔒 Simulation-only mode (no real orders)</span>
+    <span class="badge" title="Simulation only — no exchange API keys connected.">🔒 PAPER ONLY</span>
   </div>
 </header>
 
-<section class="statusbar panel">
-  <span>🤖 Bot: <strong id="botStatus">starting…</strong></span>
+<section class="statusbar">
+  <span>Bot: <strong id="botStatus">starting…</strong></span>
   <span>Next check: <strong id="countdown">–</strong></span>
   <span>Polls: <strong id="pollCount">0</strong></span>
   <span>Data: <strong id="source">–</strong></span>
@@ -29,72 +34,102 @@
   <span id="errorBox" class="err"></span>
 </section>
 
-<section class="panel" id="alertsPanel">
-  <h2>🚨 Alerts &amp; data skips</h2>
-  <div id="alertsList" class="muted">No alerts yet. Stops, kill-switch trips, failed scans and >15 min without a successful poll appear here (and optionally at $POT_BOT_WEBHOOK_URL).</div>
-  <div id="killSwitchNote" class="muted" style="margin-top:6px"></div>
-</section>
-
 <section class="kpis">
   <div class="kpi panel">
-    <h3>Live simulation pot</h3>
+    <h3>Equity (live pot)</h3>
     <div class="big" id="kLive">–</div>
     <div id="kLivePnl" class="muted"></div>
+  </div>
+  <div class="kpi panel kpi-sec">
+    <h3>Cash / Invested</h3>
+    <div class="big" id="kCash">–</div>
     <div id="kLiveDetail" class="hint"></div>
   </div>
-  <div class="kpi panel">
-    <h3>Net gain &amp; fees</h3>
+  <div class="kpi panel kpi-sec">
+    <h3>Net gain (after fees)</h3>
     <div class="big" id="kNetAfterFees">–</div>
     <div id="kGainSplit" class="muted"></div>
     <div id="kFeesPaid" class="hint"></div>
   </div>
-  <div class="kpi panel">
-    <h3>Strategy backtest (replay)</h3>
+  <div class="kpi panel kpi-sec">
+    <h3>Replay backtest</h3>
     <div class="big" id="kValue">–</div>
     <div id="kPnl" class="muted"></div>
-    <div id="kReplayMeta" class="hint"></div>
-  </div>
-  <div class="kpi panel">
-    <h3>If you had just held</h3>
-    <div class="big" id="kBtc">–</div>
-    <div id="kBtcDiff" class="muted"></div>
     <div id="kPutIn" class="hint"></div>
+  </div>
+  <div class="kpi panel kpi-sec">
+    <h3>Positions &amp; vs. hold</h3>
+    <div class="big" id="kPosCount">–</div>
+    <div id="kBtc" class="muted" style="font-size:12px"></div>
+    <div id="kBtcDiff" class="hint"></div>
   </div>
 </section>
 
 <nav class="tabbar" id="tabbar">
-  <button class="tab active" data-tab="portfolio">📊 Portfolio &amp; Gain</button>
+  <button class="tab active" data-tab="portfolio">📊 Overview</button>
   <button class="tab" data-tab="picks">🤖 Picks &amp; Signals</button>
   <button class="tab" data-tab="pot">➕ Pot &amp; What-If</button>
-  <button class="tab" data-tab="trades">🧾 Trades &amp; Prices</button>
+  <button class="tab" data-tab="trades">🧾 Ledger &amp; Prices</button>
   <button class="tab" data-tab="settings">⚙️ Settings</button>
 </nav>
 
-<main>
-  <section class="panel grow" data-panel="portfolio">
-    <div class="row-head">
+<section class="term-grid" data-panel="portfolio">
+  <div class="panel">
+    <div class="panel-head">
       <div>
-        <h2>📈 Gain &amp; equity curve</h2>
-        <p class="muted" id="mainChartDesc">Compare your live simulated portfolio or historical day-by-day strategy replay against cash put in and buy-and-hold benchmarks.</p>
+        <h2 class="panel-title">Equity curve</h2>
+        <span class="panel-meta" id="mainChartDesc">Live simulated pot or historical day-by-day replay vs cash &amp; benchmarks</span>
       </div>
       <div class="seg" id="chartModeSeg">
-        <button class="seg-btn active" data-cmode="live">Live simulation</button>
-        <button class="seg-btn" data-cmode="replay">Historical replay</button>
+        <button class="seg-btn active" data-cmode="live">Live</button>
+        <button class="seg-btn" data-cmode="replay">Replay</button>
       </div>
     </div>
     <div class="legend" id="mainLegend"></div>
     <div class="chartwrap"><canvas id="mainChart"></canvas><div id="hoverBox" class="hoverbox hidden"></div></div>
     <div id="emptyHint" class="muted">No data yet — add a contribution in “Pot &amp; What-If”, or load the $1,000 90-day demo.</div>
-  </section>
-</main>
+    <div id="kReplayMeta" class="hint" style="margin-top:6px"></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2 class="panel-title">Open positions</h2>
+      <span class="panel-meta" id="openPosMeta">0 / 5</span>
+    </div>
+    <div id="compactPosWrap" class="compact-table"></div>
+    <div id="killSwitchNote" class="hint" style="margin-top:10px"></div>
+    <div class="btn-row" style="margin-top:10px">
+      <button id="scanNowBtn" class="primary">↻ Scan &amp; rebalance now</button>
+      <button id="viewAllTradesBtn">Full ledger →</button>
+    </div>
+  </div>
+</section>
+
+<section class="term-grid-even" data-panel="portfolio">
+  <div class="panel">
+    <div class="panel-head">
+      <h2 class="panel-title">Trade history</h2>
+      <span class="panel-meta">latest 8</span>
+    </div>
+    <div id="recentMovementsWrap" class="tablewrap"></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2 class="panel-title">Live log &amp; alerts</h2>
+      <span class="panel-meta">auto-updated · newest first</span>
+    </div>
+    <div id="liveLog" class="livelog">Waiting for first poll…</div>
+    <div id="alertsList" class="hidden"></div>
+  </div>
+</section>
 
 <section class="panel" data-panel="portfolio">
-  <div class="row-head">
+  <div class="panel-head">
     <div>
-      <h2>🧬 Portfolio allocation &amp; open positions</h2>
-      <p class="muted">Live paper holdings with 24h move, average entry, unrealized gain net of exit fee, and active ATR trailing/hard stop-loss triggers.</p>
+      <h2 class="panel-title">Allocation &amp; position details</h2>
+      <span class="panel-meta">Donut split, concentration check, and per-coin value over time</span>
     </div>
-    <button id="scanNowBtn" class="primary">↻ Scan &amp; rebalance now</button>
   </div>
   <div class="alloc-grid">
     <div class="donut-box">
@@ -102,33 +137,22 @@
     </div>
     <div class="alloc-main">
       <div id="splitBar" class="splitbar"></div>
-      <div id="splitLegend" class="muted" style="margin:6px 0 10px"></div>
-      <div id="riskNote" style="margin-bottom:8px"></div>
+      <div id="splitLegend" class="muted" style="margin:6px 0 8px"></div>
+      <div id="riskNote" style="margin-bottom:6px"></div>
       <div id="cooldownNote" class="muted" style="margin-bottom:8px"></div>
       <div id="holdingsTable" class="tablewrap"></div>
     </div>
   </div>
-  <h3 style="margin-top:18px">Per-coin value over time</h3>
+  <h3 style="margin-top:16px">Per-coin value over time</h3>
   <p class="muted" id="breakdownDesc">Each coloured line tracks the USD value of a coin in your pot over time (white = total pot, grey = cash).</p>
-  <div class="chartwrap"><canvas id="portfolioChart"></canvas><div id="hoverBox2" class="hoverbox hidden"></div></div>
+  <div class="chartwrap small"><canvas id="portfolioChart"></canvas><div id="hoverBox2" class="hoverbox hidden"></div></div>
   <div id="portfolioLegend" class="legend"></div>
-</section>
-
-<section class="panel" data-panel="portfolio">
-  <div class="row-head">
-    <div>
-      <h2>🔄 Recent movements</h2>
-      <p class="muted">Latest simulated buys, sells, fees, and realized profit/loss.</p>
-    </div>
-    <button id="viewAllTradesBtn">View full ledger →</button>
-  </div>
-  <div id="recentMovementsWrap" class="tablewrap"></div>
 </section>
 
 <aside class="panel" data-panel="pot" hidden>
   <div class="two-col">
     <div>
-      <h2>➕ Add to the pot</h2>
+      <h2 class="panel-title" style="margin-bottom:8px">Add to the pot</h2>
       <label>Amount (USD)<input id="amt" type="number" min="1" step="1" placeholder="500"></label>
       <label>Date it went in (DD/MM/YYYY)
         <input id="date" type="text" inputmode="numeric" maxlength="10" placeholder="DD/MM/YYYY">
@@ -144,7 +168,7 @@
       <table id="contribTable"><thead><tr><th>Date</th><th>Amount</th><th></th></tr></thead><tbody></tbody></table>
     </div>
     <div>
-      <h2>🔮 What-if simulator</h2>
+      <h2 class="panel-title" style="margin-bottom:8px">What-if simulator</h2>
       <p class="muted">“If I had put $X in on a past date, what would it be worth today net of fees?”</p>
       <label>Amount (USD)<input id="wAmt" type="number" min="1" value="500"></label>
       <label>On this date (DD/MM/YYYY)
@@ -169,8 +193,8 @@
 <section class="panel" data-panel="picks" hidden>
   <div class="row-head">
     <div>
-      <h2>🤖 Bot's current picks — where money is invested</h2>
-      <p class="muted" id="picksMeta">Ranked across liquid coins by technicals + news + 7-day estimate, allocated net of buy/sell fees + slippage.</p>
+      <h2 class="panel-title">Bot's current picks</h2>
+      <p class="muted" id="picksMeta">BTC-gated trend-momentum rotation across the fixed 9-coin universe (price &gt; SMA50, ROC30 &gt; 0, ranked by ROC30 / ATR%, inverse-vol weighted with water-filled caps).</p>
     </div>
     <button id="scanNowBtn2" class="primary">↻ Re-scan market now</button>
   </div>
@@ -179,12 +203,12 @@
 </section>
 
 <section class="panel" data-panel="picks" hidden>
-  <h2>🎯 Watchlist signals <span class="muted">(hourly closed candles · score −1…+1 · 📰 news · est. 7d move · ★ = active auto-pick)</span></h2>
+  <h2 class="panel-title" style="margin-bottom:8px">Watchlist signals <span class="muted" style="font-weight:400;text-transform:none">(hourly closed candles · score −1…+1 · ★ = active auto-pick)</span></h2>
   <div id="signalCards" class="cards"></div>
 </section>
 
 <section class="panel" data-panel="trades" hidden>
-  <h2>💹 Watchlist prices, last 30 days (rebased to 100)</h2>
+  <h2 class="panel-title" style="margin-bottom:8px">Watchlist prices, last 30 days (rebased to 100)</h2>
   <div id="priceLegend" class="legend"></div>
   <div class="chartwrap small"><canvas id="priceChart"></canvas><div id="priceHover" class="hoverbox hidden"></div></div>
 </section>
@@ -192,8 +216,8 @@
 <section class="panel" data-panel="trades" hidden>
   <div class="row-head">
     <div>
-      <h2>🧾 Paper trades &amp; fee ledger (simulation)</h2>
-      <p class="muted">Simulated orders with explicit buy/sell fees and realized P&amp;L per sell (timestamps in local time, DD/MM/YYYY).</p>
+      <h2 class="panel-title">Paper trades &amp; fee ledger</h2>
+      <p class="muted">Simulated orders with explicit buy/sell fees and realized P&amp;L per sell (local time, DD/MM/YYYY).</p>
     </div>
     <button id="resetPaperBtn">Reset paper account to contributions</button>
   </div>
@@ -216,7 +240,7 @@
 </section>
 
 <section class="panel" data-panel="settings" hidden>
-  <h2>⚙️ Bot &amp; fee settings</h2>
+  <h2 class="panel-title" style="margin-bottom:8px">Bot &amp; fee settings</h2>
   <div class="two-col">
     <div>
       <h3>Strategy &amp; universe</h3>
@@ -255,8 +279,7 @@
 </section>
 
 <footer class="muted">
-  Strategy: closed-candle universe scan ranked by EMA/Wilder-RSI/MACD/Bollinger/SMA50/Donchian/Ichimoku/volume technicals + smoothed ADX chop filter + RSS news sentiment + 7-day price-change estimate; allocated in 5% chunks net of buy/sell fees &amp; slippage with holding-incumbency hysteresis, correlation filter, market-regime budget throttle, and ATR hard/trailing stops with 7d cooldowns.
-  Simulation only — not financial advice.
+  PAPER TRADING // FOR TESTING ONLY // NOT FINANCIAL ADVICE · BTC-gated trend-momentum rotation (price &gt; SMA50, ROC30 &gt; 0, ROC30/ATR% rank, inverse-vol sizing with water-filled caps) · wide catastrophe/winner stops · 7d/14d re-pick cadence.
 </footer>
 <script src="app.js"></script>
 </body></html>
