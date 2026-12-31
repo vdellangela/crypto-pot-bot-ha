@@ -880,7 +880,7 @@ def load_universe_daily():
     vols = mkt.volume_map(coins)
     from concurrent.futures import ThreadPoolExecutor
     def fetch(cn):
-        try: return cn, mkt.fetch_candles(cn, "1d", 365)[0]
+        try: return cn, mkt.fetch_candles(cn, "1d", 450)[0]
         except Exception: return cn, []
     with ThreadPoolExecutor(max_workers=8) as ex:
         daily = {c: v for c, v in ex.map(fetch, coins) if v}
